@@ -1,0 +1,8 @@
+# Godot import cache: every clone keeps its own
+.godot/
+*.translation
+export/
+
+# Factory runtime state: local to the PC that runs the factory
+factory/state/
+__pycache__/

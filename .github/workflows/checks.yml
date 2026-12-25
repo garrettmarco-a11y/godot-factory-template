@@ -1,0 +1,33 @@
+name: checks
+
+on:
+  pull_request:
+    branches: [main, factory/main]
+  push:
+    branches: [main, factory/main]
+
+env:
+  GODOT_VERSION: 4.8-stable
+
+jobs:
+  godot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Godot
+        run: |
+          curl -sSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q godot.zip -d "$RUNNER_TEMP/godot"
+          echo "GODOT=$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}_linux.x86_64" >> "$GITHUB_ENV"
+          rm godot.zip
+
+      - name: Import
+        run: '"$GODOT" --headless --import'
+
+      - name: Godot tests
+        run: '"$GODOT" --headless -s tests/run_tests.gd'
+
+      - name: Coordinator tests
+        run: python3 -m unittest discover -s factory -p "test_*.py" -v

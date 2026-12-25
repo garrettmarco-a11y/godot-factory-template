@@ -1,0 +1,28 @@
+{
+  "repo": "",
+  "base_branch": "factory/main",
+  "git_user": "gmarcofactorybot[bot]",
+  "git_email": "gmarcofactorybot[bot]@users.noreply.github.com",
+  "slots": ["planner-1", "analyst-1", "builder-1", "verifier-1", "integrator-1"],
+  "godot": "godot",
+  "claude": ["claude", "-p", "--output-format", "json", "--permission-mode", "acceptEdits",
+             "--allowedTools", "Read,Edit,Write,Glob,Grep,Bash",
+             "--disallowedTools", "Bash(git push:*)", "Bash(gh:*)"],
+  "max_budget_usd": 15,
+  "session_timeout_minutes": 60,
+  "heartbeat_seconds": 60,
+  "idle_seconds": 30,
+  "limit_wait_minutes": 10,
+  "checks": [
+    ["{godot}", "--headless", "--import"],
+    ["{godot}", "--headless", "-s", "tests/run_tests.gd"],
+    ["{python}", "-m", "unittest", "discover", "-s", "factory", "-p", "test_*.py"]
+  ],
+  "banned_paths": [".github/", "hub/roles/", "factory/state/", "hub/gdd.md", "hub/roadmap.md", "hub/decisions.md", "hub/ledger/"],
+  "allowed_paths": {
+    "code": ["scenes/", "scripts/", "tests/", "assets/", "project.godot"],
+    "tool": ["factory/", "tools/", "tests/"],
+    "spec": ["hub/specs/"],
+    "game_session": ["hub/sessions/"]
+  }
+}
