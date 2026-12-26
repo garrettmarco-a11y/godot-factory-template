@@ -16,10 +16,12 @@ import base64
 import json
 import os
 import re
+import ssl
 import subprocess
 import sys
 import time
 import urllib.parse
+import urllib.error
 import urllib.request
 
 API = "https://api.github.com"
@@ -63,8 +65,46 @@ def _http(method, url, bearer):
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "factory-worker",
     })
-    with urllib.request.urlopen(req, timeout=30) as r:
+    with _open(req) as r:
         return json.loads(r.read().decode())
+
+
+def _certifi_bundle():
+    """Path of the certifi package's certificate list, or None if it is not installed."""
+    try:
+        import certifi
+        return certifi.where()
+    except ImportError:
+        return None
+
+
+def _open(req, opener=urllib.request.urlopen, bundle=_certifi_bundle):
+    """Open a request, checking GitHub's certificate. Never skips the check.
+
+    Python on Windows trusts the certificates in the Windows store, and fails with
+    "certificate has expired" when an old one there has run out even though GitHub's own
+    is fine. In that case try once more against the certifi package's current list.
+    """
+    try:
+        return opener(req, timeout=30)
+    except urllib.error.URLError as e:
+        if not isinstance(e.reason, ssl.SSLCertVerificationError):
+            raise
+        first = e.reason
+    path = bundle()
+    if path is None:
+        raise RuntimeError(
+            "this PC could not verify GitHub's certificate (%s). First check that the PC's date "
+            "and time are right. If they are, run: pip install --upgrade certifi   and start again."
+            % first)
+    try:
+        return opener(req, timeout=30, context=ssl.create_default_context(cafile=path))
+    except urllib.error.URLError as e:
+        raise RuntimeError(
+            "this PC could not verify GitHub's certificate, even with the certifi package's list "
+            "(%s). Check that the PC's date and time are right, then run: pip install --upgrade "
+            "certifi. If a security program inspects web traffic on this PC, its certificate may "
+            "be the one that has expired." % e.reason)
 
 
 class AppAuth:
