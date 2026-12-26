@@ -149,6 +149,24 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(self.worker("builder-1", "builder").step(), "queued")
         self.assertEqual(self.order()["stage"], 1)
 
+    def test_a_repair_is_not_blamed_for_what_other_orders_merged_meanwhile(self):
+        self.c.submit("code", "add feature")
+        self.worker("builder-1", "builder").step()
+        os.environ["FAKE_MODE"] = "reject"
+        self.worker("verifier-1", "verifier").step()  # sent back for repair
+        other = os.path.join(self.tmp, "other")  # meanwhile another order lands on the base branch
+        git(self.tmp, "clone", "-q", self.bare, other)
+        os.makedirs(os.path.join(other, "hub", "ledger"))
+        with open(os.path.join(other, "hub", "ledger", "order-99.md"), "w") as f:
+            f.write("another order\n")
+        git(other, "add", "-A")
+        git(other, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "order 99")
+        git(other, "push", "-q", "origin", "factory/main")
+        os.environ["FAKE_MODE"] = "good"
+        self.assertEqual(self.worker("builder-1", "builder").step(), "queued")
+        o = self.order()
+        self.assertEqual((o["stage"], o["failures"]), (1, 1))  # repaired and back with the verifier
+
     def test_plan_adds_orders(self):
         self.c.submit("plan", "plan the next step")
         self.assertEqual(self.worker("planner-1", "planner").step(), "done")
