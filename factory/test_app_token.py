@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from app_token import AppAuth, make_jwt, repo_from_url, repo_name
+from app_token import AppAuth, _open, make_jwt, repo_from_url, repo_name
 
 
 def unb64(part):
@@ -59,6 +59,51 @@ class AppTokenTest(unittest.TestCase):
         env = auth.env()
         self.assertEqual(env["GH_TOKEN"], "secret")
         self.assertEqual(base64.b64decode(env["GIT_CONFIG_VALUE_0"].split()[-1]).decode(), "x-access-token:secret")
+
+    def _expired(self):
+        import ssl, urllib.error
+        return urllib.error.URLError(ssl.SSLCertVerificationError(1, "certificate has expired"))
+
+    def test_an_expired_certificate_in_the_pc_store_falls_back_to_certifi(self):
+        calls = []
+
+        def opener(req, timeout, context=None):
+            calls.append(context)
+            if context is None:
+                raise self._expired()
+            return "response"
+
+        bundle = os.path.join(self.tmp, "bundle.pem")
+        import ssl
+        pem = ssl.get_default_verify_paths().cafile or ssl.get_default_verify_paths().openssl_cafile
+        with open(bundle, "w") as f:
+            f.write(open(pem).read() if pem and os.path.exists(pem) else "")
+        if os.path.getsize(bundle) == 0:
+            self.skipTest("no certificate list on this machine to build a context from")
+        self.assertEqual(_open("req", opener=opener, bundle=lambda: bundle), "response")
+        self.assertIsNone(calls[0])
+        self.assertTrue(calls[1].verify_mode == ssl.CERT_REQUIRED and calls[1].check_hostname)
+
+    def test_without_certifi_the_error_says_what_to_do(self):
+        def opener(req, timeout, context=None):
+            raise self._expired()
+
+        with self.assertRaises(RuntimeError) as caught:
+            _open("req", opener=opener, bundle=lambda: None)
+        self.assertIn("pip install --upgrade certifi", str(caught.exception))
+        self.assertIn("date", str(caught.exception))
+
+    def test_other_network_errors_are_not_retried(self):
+        import urllib.error
+        calls = []
+
+        def opener(req, timeout, context=None):
+            calls.append(1)
+            raise urllib.error.URLError("no route to host")
+
+        with self.assertRaises(urllib.error.URLError):
+            _open("req", opener=opener, bundle=lambda: "unused")
+        self.assertEqual(len(calls), 1)
 
     def test_repository_name_is_read_from_a_github_address(self):
         for url in ("https://github.com/owner/my-game.git", "https://github.com/owner/my-game",
