@@ -133,9 +133,17 @@ class Worker:
         return code == 0
 
     def changed_files(self):
-        """Every file that differs from the base branch, committed or not."""
+        """Every file this branch has changed since it left the base branch, committed or not.
+
+        Compared with the point where the branch started, not with the base branch as it
+        is now: on a repair attempt the base has usually moved on, and what other orders
+        merged meanwhile is not this order's doing.
+        """
         self.git("add", "-A")
-        _, out = self.git("diff", "--cached", "--name-only", "origin/" + self.cfg["base_branch"])
+        base = "origin/" + self.cfg["base_branch"]
+        code, fork = self.git("merge-base", base, "HEAD", check=False)
+        start = fork.strip() if code == 0 and fork.strip() else base
+        _, out = self.git("diff", "--cached", "--name-only", start)
         return [line.strip() for line in out.splitlines() if line.strip()]
 
     # -- rules and checks --------------------------------------------------

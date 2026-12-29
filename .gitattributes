@@ -1,0 +1,10 @@
+# Check text files out with LF on every system, so that text inside scene files
+# (a label with a line break, for example) is the same on Windows and on Linux.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ogg binary
+*.mp3 binary
+*.wav binary
+*.ttf binary
+*.otf binary
