@@ -14,29 +14,39 @@ that the checks have something to run. The first stage of your game removes it.
    "Use this template" > "Create a new repository", and tick
    "Include all branches" so the new repository gets `factory/main` as well as
    `main`.
-2. **Import the branch rules.** In the new repository: Settings > Rules >
+2. **Connect the two branches.** GitHub gives each branch of the new repository
+   its own first commit, and refuses pull requests between branches that share no
+   history. On the factory PC, before importing the rules:
+   ```
+   git clone https://github.com/<you>/<game>.git
+   cd <game>
+   git checkout factory/main
+   git merge --allow-unrelated-histories -m "Connect main and factory/main" origin/main
+   git push
+   ```
+   No files change. Do it before step 3, because the rules block direct pushes.
+3. **Import the branch rules.** In the new repository: Settings > Rules >
    Rulesets > New ruleset > Import a ruleset, once for each file in
    `.github/rulesets/`.
-3. **Let the factory's GitHub App in.** Open the app's settings > Install App >
+4. **Let the factory's GitHub App in.** Open the app's settings > Install App >
    the gear beside your account, and add the new repository under
    "Only select repositories". The app, its ID and its key file are the same for
    every game, so the `FACTORY_APP_ID` and `FACTORY_APP_KEY` environment
    variables on the factory PC do not change.
-4. **Clone it on the factory PC** and check the sign-in from inside the clone:
+5. **Check the sign-in** from inside the clone:
    ```
-   git clone https://github.com/<you>/<game>.git
-   cd <game>
    python factory/app_token.py
    ```
    The factory works on the repository the clone came from; there is nothing to
    edit in `factory/config.json` unless the app has a different name (`git_user`
    and `git_email`).
-5. **Describe the game.** Write `hub/gdd.md`, `hub/roadmap.md` and
+6. **Describe the game.** Write `hub/gdd.md`, `hub/roadmap.md` and
    `hub/decisions.md`, delete the `TEMPLATE-NOT-FILLED-IN` line at the top of
    each, set the game's name in `project.godot`, and get the change into
    `factory/main` by pull request. The launcher refuses to plan until this is
    done, so an empty template never costs anything.
-6. **Run it:** `python factory/run.py --rounds 3 --budget 15 --hours 2`
+7. **Run it** from `factory/main`, after a `git pull` to fetch the documents:
+   `python factory/run.py --rounds 3 --budget 15 --hours 2`
 
 ## Branches
 
