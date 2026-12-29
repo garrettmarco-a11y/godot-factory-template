@@ -115,7 +115,7 @@ class WorkerTest(unittest.TestCase):
         self.assertIn("**pass**", self.gh.reviews[0][1])
         self.assertFalse(os.path.exists(os.path.join(verifier.clone, "scratch.txt")))
         self.assertEqual(self.worker("integrator-1", "integrator").step(), "done")
-        out = subprocess.run(["git", "ls-tree", "-r", "--name-only", "factory/main"], cwd=self.bare,
+        out = subprocess.run(["git", "--git-dir", self.bare, "ls-tree", "-r", "--name-only", "factory/main"],
                              stdout=subprocess.PIPE, text=True).stdout
         self.assertIn("scripts/feature.gd", out)
         self.assertIn("hub/ledger/order-1.md", out)
