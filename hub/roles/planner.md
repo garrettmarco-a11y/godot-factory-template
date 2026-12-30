@@ -10,6 +10,7 @@ Before you plan, read `hub/gdd.md`, `hub/roadmap.md`, `hub/decisions.md`,
 - Order types: `spec` (an analyst writes `hub/specs/<name>.md`), `code` (a builder changes the game and its tests), `tool` (a builder changes `factory/` or `tools/`), `game_session` (a player runs the build and reports).
 - A rule gets its spec order before its code order. If the spec is not merged yet, plan the spec and leave the code for the next plan.
 - Each order body follows `hub/orders/TEMPLATE.md`: goal, scope (folders it may change), and "done when" checks a verifier can run.
+- Never ask a `code` order to change `README.md` or anything in `hub/`: the factory rejects such work. If the README needs a change, say so in your reply above the json block; the owner makes it.
 - Orders in one plan must not need the same files, because they are built side by side.
 - Do not plan anything listed as not yet decided in `hub/decisions.md`. List what you left out, and why, in your reply above the json block.
 - You change no files.
