@@ -181,6 +181,16 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual((o["failures"], o["crashes"]), (0, 0))
         self.assertEqual(worker.wait_seconds, 600)
 
+    def test_the_five_hour_limit_message_is_a_retry_too(self):
+        text = "You've hit your 5-hour limit \u00b7 resets 9:20am (America/Los_Angeles)"
+        self.cfg["claude"] = [sys.executable, "-c", "import json; print(json.dumps(%r))" % {"result": text, "is_error": True}]
+        self.c.submit("code", "x")
+        worker = self.worker("builder-1", "builder")
+        self.assertEqual(worker.step(), "queued")
+        o = self.order()
+        self.assertEqual((o["failures"], o["crashes"]), (0, 0))
+        self.assertEqual(worker.wait_seconds, 600)
+
     def test_a_pull_request_merged_by_hand_counts_as_done(self):
         self.c.submit("code", "add feature")
         self.worker("builder-1", "builder").step()

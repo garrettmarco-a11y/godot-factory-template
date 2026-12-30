@@ -30,7 +30,7 @@ from app_token import AppAuth, repo_name  # noqa: E402
 
 MAKER_ROLES = ("analyst", "builder", "player")
 # How Claude Code words running out of plan usage or being rate limited.
-LIMIT_WORDS = re.compile(r"usage limit|rate limit|limit reached|out of extra usage|overloaded", re.I)
+LIMIT_WORDS = re.compile(r"usage limit|rate limit|limit reached|hit your .{0,40}limit|out of extra usage|overloaded", re.I)
 
 
 def load_config(path=None):
