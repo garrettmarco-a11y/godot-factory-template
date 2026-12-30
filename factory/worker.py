@@ -14,6 +14,7 @@ Roles: planner, analyst, builder, player, verifier, integrator.
 Run with --once to work a single order and exit.
 """
 import argparse
+import datetime
 import json
 import os
 import re
@@ -30,7 +31,36 @@ from app_token import AppAuth, repo_name  # noqa: E402
 
 MAKER_ROLES = ("analyst", "builder", "player")
 # How Claude Code words running out of plan usage or being rate limited.
-LIMIT_WORDS = re.compile(r"usage limit|rate limit|limit reached|hit your .{0,40}limit|out of extra usage|overloaded", re.I)
+# What Claude Code says when the plan's allowance is used up. Wide on purpose: a limit
+# mistaken for a crash blocks an order after five tries, each of which fails in a second.
+LIMIT_WORDS = re.compile(r"(hit your|usage|rate|session|weekly|\d+-hour) .{0,20}limit|limit reached"
+                         r"|out of extra usage|overloaded|\b429\b", re.I)
+# What it says when it is signed out. No order can be worked until the owner signs in again.
+SIGN_IN_WORDS = re.compile(r"failed to authenticate|auth login|not logged in|invalid api key|please run /login"
+                           r"|authentication_error|oauth token (has )?expired", re.I)
+MAX_LIMIT_WAIT = 6 * 3600
+
+
+def limit_wait(text, default_seconds, now=None):
+    """Seconds to wait for a usage limit to reset. Read from a phrase such as "resets
+    11:10am" or "resets at 5pm" when there is one, with a minute to spare; otherwise the
+    default. Never more than six hours, so a misread time cannot stop the factory for a day."""
+    m = re.search(r"resets?\s+(?:at\s+)?(\d{1,2})(?::(\d\d))?\s*(am|pm)", text, re.I)
+    if not m:
+        return default_seconds
+    now = now or datetime.datetime.now()
+    hour = int(m.group(1)) % 12 + (12 if m.group(3).lower() == "pm" else 0)
+    at = now.replace(hour=hour, minute=int(m.group(2) or 0), second=0, microsecond=0)
+    if at <= now:
+        at += datetime.timedelta(days=1)
+    return int(min((at - now).total_seconds() + 60, MAX_LIMIT_WAIT))
+
+
+def cannot_reason(text):
+    """What follows a line starting `CANNOT:` in a session's reply, or "" if there is none."""
+    m = re.search(r"^CANNOT:[ \t]*(.*)", text, flags=re.M | re.S)
+    return (m.group(1).strip() or "no reason given") if m else ""
+
 
 
 def load_config(path=None):
@@ -101,8 +131,16 @@ class GitHub:
         return code == 0, out[-500:]
 
 
+def planner_section(text):
+    """What a verifier wrote under the heading "## For the planner", or "" if there is nothing."""
+    m = re.search(r"^##\s+For the planner\s*$(.*?)(?=^##\s|^VERDICT:|\Z)", text, flags=re.M | re.S | re.I)
+    body = m.group(1).strip() if m else ""
+    return "" if re.fullmatch(r"(none|nothing|n/a|-)\.?", body, flags=re.I) else body
+
+
 class Worker:
     _proc = None
+    _note_ids = ()
     _lease_lost = threading.Event()
 
     def __init__(self, name, role, clone, cfg, coordinator, github=None, hidden_checks=None, log=print, auth=None):
@@ -157,6 +195,8 @@ class Worker:
             if any(f.startswith(b) for b in banned):
                 if not (order_type == "tool" and f.startswith("factory/") and not f.startswith("factory/state/")):
                     bad.append(f)
+            elif f.endswith(".import"):
+                continue  # Godot writes these beside every asset when it imports; no session chose to
             elif not any(f == a or f.startswith(a) for a in allowed):
                 bad.append(f)
         return bad
@@ -178,7 +218,10 @@ class Worker:
             return f.read()
 
     def prompt(self, order):
+        # hub/roles/local/ holds the rules of this one game; an update of the factory leaves it alone
+        local = self.read("hub/roles/local/%s.md" % self.role)
         parts = [self.read("hub/README.md"), self.read("hub/roles/%s.md" % self.role),
+                 *(["# Rules for this game\n\n" + local] if local.strip() else []),
                  "# Your order (#%d, type %s)\n\n## %s\n\n%s" % (order["id"], order["type"], order["title"], order["body"])]
         if order["note"]:
             parts.append("# Notes from the last attempt or review\n\n" + order["note"])
@@ -189,14 +232,36 @@ class Worker:
                     with open(path, encoding="utf-8") as f:
                         parts.append("# Extra checks (the maker has not seen these)\n\n" + f.read())
             parts.append("The work is on this branch; compare it with origin/%s. End your reply with a line that "
-                         "is exactly `VERDICT: pass` or `VERDICT: fail`." % self.cfg["base_branch"])
+                         "is exactly `VERDICT: pass` or `VERDICT: fail`. If the order itself is at fault, so that "
+                         "no attempt could pass, write a line starting `CANNOT:` with the reason and what the "
+                         "order should have said, and end with `VERDICT: cannot`." % self.cfg["base_branch"])
         elif self.role == "planner":
+            notes = self.c.planner_notes()
+            self._note_ids = [n["id"] for n in notes]
+            if notes:
+                parts.append("# Faults reported for the planner\n\nVerifiers found these while reviewing "
+                             "other orders. They were already in the game, so they did not fail those "
+                             "orders. Your role file says what to do with them.\n\n" + "\n\n".join(
+                                 "## From the review of order #%d (%s)\n\n%s" % (n["order_id"], n["title"], n["text"])
+                                 for n in notes))
             parts.append('End your reply with one ```json block holding a list of at most 10 orders, each '
                          '{"type": "spec|code|tool|game_session", "title": "...", "body": "..."}. '
                          'If every acceptance line of the current stage is already met, give an empty list.')
+            parts.append("# What each type of order may change\n\nAn order that needs any other file cannot be "
+                         "done, so never write one.\n\n" + "\n".join(
+                             "- %s: %s" % (kind, ", ".join(paths) or "nothing")
+                             for kind, paths in sorted(self.cfg["allowed_paths"].items()))
+                         + ("\n- Never, whatever the type: %s" % ", ".join(self.cfg["banned_paths"])
+                            if self.cfg.get("banned_paths") else ""))
         else:
             parts.append("Do not commit, push or open pull requests. Leave your changes in the working tree; "
                          "the factory commits them.")
+            parts.append("You may change only: %s. If the order cannot be finished by any attempt as it is "
+                         "written (it needs a file you may not change, an input that is not in the repository, "
+                         "or two of its demands exclude each other), do not work around it and do not hand in "
+                         "part of it. End your reply with a line starting `CANNOT:` that gives the reason and "
+                         "what the order should have said. A hard order is not one that cannot be done."
+                         % (", ".join(self.cfg["allowed_paths"].get(order["type"], [])) or "nothing"))
         return "\n\n---\n\n".join(p for p in parts if p)
 
     def _heartbeat(self, order, stop):
@@ -225,11 +290,52 @@ class Worker:
         if db is not None:
             db.db.close()
 
+    # -- scratch -----------------------------------------------------------
+    def scratch_dir(self):
+        """Where this worker's session puts its temporary files.
+
+        Sessions copy the project to try things out, and Windows never clears its temp
+        folder. So each worker gets a folder of its own, emptied around every session:
+        beside its clone by default, or under FACTORY_SCRATCH (say, on another drive).
+        """
+        base = os.environ.get("FACTORY_SCRATCH") or os.path.join(os.path.dirname(self.clone), "_scratch")
+        return os.path.join(os.path.abspath(base), self.name)
+
+    def empty_scratch(self):
+        """Empty the scratch folder, leaving it in place. Returns its path."""
+        path = self.scratch_dir()
+
+        def writable(func, target, _exc):  # git marks its files read-only on Windows
+            try:
+                os.chmod(target, 0o700)
+                func(target)
+            except OSError:
+                pass
+
+        if os.path.isdir(path):
+            shutil.rmtree(path, onerror=writable)
+        os.makedirs(path, exist_ok=True)
+        return path
+
     def run_session(self, order):
         """Run one Claude session. Returns (ok, text, cost)."""
         cmd = resolve(list(self.cfg["claude"]) + ["--max-budget-usd", str(self.cfg["max_budget_usd"])])
         env = {k: v for k, v in os.environ.items()
                if k not in ("GH_TOKEN", "GITHUB_TOKEN", "FACTORY_APP_ID", "FACTORY_APP_KEY")}
+        try:
+            scratch = self.empty_scratch()
+            env.update(TEMP=scratch, TMP=scratch, TMPDIR=scratch)
+        except OSError as e:  # a full or missing drive must not stop the work
+            self.log("%s: no scratch folder (%s); the session uses the system's temp folder" % (self.name, e))
+        try:
+            return self._run_session(order, cmd, env)
+        finally:
+            try:
+                self.empty_scratch()
+            except OSError:
+                pass
+
+    def _run_session(self, order, cmd, env):
         proc = subprocess.Popen(cmd, cwd=self.clone, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
         self._proc = proc  # so that the heartbeat can stop the session if the order is taken away
@@ -263,13 +369,27 @@ class Worker:
         ok, text, cost = self.run_session(order)
         if not ok:
             self.clean_copy(order["branch"])
+            if SIGN_IN_WORDS.search(text):
+                # No order can be worked until the owner signs in, so stop the run and say so.
+                self.c.set_halt("Claude is signed out on this computer. Run `claude auth login`, "
+                                "then start the factory again. No order was blocked.")
+                return "retry", "signed out: " + text, cost
             if LIMIT_WORDS.search(text):
                 # Not the order's fault: wait for the limit to reset instead of counting a crash.
-                self.wait_seconds = self.cfg.get("limit_wait_minutes", 10) * 60
+                self.wait_seconds = limit_wait(text, self.cfg.get("limit_wait_minutes", 10) * 60)
                 return "retry", "usage limit: " + text, cost
             return "crash", text, cost
+        if self.role != "planner":
+            reason = cannot_reason(text)
+            if reason and (self.role != "verifier" or re.search(r"^VERDICT:\s*cannot\s*$", text, flags=re.M)):
+                self.clean_copy(order["branch"])  # nothing of the attempt is kept
+                return "cannot", "%s (%s) says this order cannot be done as written: %s" % (
+                    self.name, self.role, reason[-2500:]), cost
         if self.role == "planner":
-            return self.finish_plan(text, cost)
+            outcome = self.finish_plan(text, cost)
+            if outcome[0] == "pass":  # the plan has seen them; do not hand them over twice
+                self.c.mark_planner_notes(self._note_ids)
+            return outcome
         if self.role == "verifier":
             return self.finish_review(order, text, cost)
         return self.finish_make(order, text, cost)
@@ -315,6 +435,9 @@ class Worker:
             ok, why = self.run_checks()  # plain code has the last word
             if not ok:
                 verdict, text = "fail", "The verifier passed it, but the checks fail.\n\n" + why
+        for_planner = planner_section(text)
+        if for_planner:
+            self.c.add_planner_note(order["id"], for_planner)
         number = self.gh.find_pr(order["branch"])
         if number:
             self.gh.review(number, "Verifier %s: **%s**\n\n%s" % (self.name, verdict, text[-6000:]))
