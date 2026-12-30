@@ -62,6 +62,14 @@ class AutoplanTest(unittest.TestCase):
         self.finish(auto.submitted[-1], "planner", "added orders 9", cost=6.0)
         self.assertIn("budget", auto.step())
 
+    def test_stops_when_a_worker_says_the_run_cannot_go_on(self):
+        auto = self.auto()
+        self.assertIsNone(auto.step())
+        self.c.set_halt("Claude is signed out on this computer. Run `claude auth login`.")
+        self.assertIn("claude auth login", auto.step())
+        self.c.set_halt("")
+        self.assertEqual(self.c.halt_reason(), "")
+
     def test_stops_on_time_and_on_a_blocked_order(self):
         auto = self.auto(hours=1.0)
         self.clock.t += 3601

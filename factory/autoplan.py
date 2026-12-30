@@ -57,6 +57,9 @@ class Autoplan:
     def step(self):
         """Look at the queue once. Returns a reason to stop, or None to keep going."""
         orders = self.c.list()
+        halt = self.c.halt_reason()
+        if halt:
+            return halt
         blocked = [o for o in orders if o["state"] == "blocked"]
         if blocked:
             reason = " ".join(blocked[0]["note"].split())[:200] or "no reason recorded"
