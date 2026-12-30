@@ -1,0 +1,29 @@
+# The files of the factory: the same in every game made from the template.
+# factory/update.py replaces exactly these. One path a line.
+# Never listed: factory/config.json, hub/roles/local/, and everything of the game.
+factory/CHANGELOG.md
+factory/README.md
+factory/VERSION
+factory/app_token.py
+factory/autoplan.py
+factory/coordinator.py
+factory/run.py
+factory/test_app_token.py
+factory/test_autoplan.py
+factory/test_coordinator.py
+factory/test_run.py
+factory/test_update.py
+factory/test_worker.py
+factory/update.py
+factory/worker.py
+factory/MANIFEST
+hub/roles/analyst.md
+hub/roles/builder.md
+hub/roles/planner.md
+hub/roles/player.md
+hub/roles/verifier.md
+hub/README.md
+.github/workflows/checks.yml
+.github/rulesets/factory-main.json
+.github/rulesets/main.json
+.gitattributes
